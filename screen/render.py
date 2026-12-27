@@ -135,6 +135,20 @@ def draw_icon(d, name, x, y, s, c):
                    (x + s * .03, y + s * .92)], outline=c, width=lw)
         L((cx, y + s * .35), (cx, y + s * .65))
         d.ellipse((cx - lw, y + s * .74, cx + lw, y + s * .74 + 2 * lw), fill=c)
+    elif name == 'gauge':
+        # Speedometer: open dial, three ticks, needle towards "fast"
+        gy = y + s * .58
+        r = s * .44
+        d.arc((cx - r, gy - r, cx + r, gy + r), 160, 380, fill=c, width=lw)
+        for deg in (180, 270, 360):
+            a = math.radians(deg)
+            L((cx + math.cos(a) * r * .68, gy + math.sin(a) * r * .68),
+              (cx + math.cos(a) * r * .86, gy + math.sin(a) * r * .86),
+              w=max(2, lw - 1))
+        a = math.radians(315)
+        L((cx, gy), (cx + math.cos(a) * r * .74, gy + math.sin(a) * r * .74))
+        d.ellipse((cx - s * .09, gy - s * .09, cx + s * .09, gy + s * .09),
+                  fill=c)
     elif name == 'restart':
         d.arc((x + s * .12, y + s * .12, x + s * .88, y + s * .88), 40, 330,
               fill=c, width=lw)

@@ -48,6 +48,9 @@ class Printer(base.FakePrinter):
             elif parts[0] == 'M106':
                 self.objects['fan'].status['speed'] = \
                     float(parts[1][1:]) / 255.
+            elif parts[0] == 'M220':
+                self.objects['gcode_move'].status['speed_factor'] = \
+                    float(parts[1][1:]) / 100.
         base.FakePrinter.apply_script(self, script)
 
 def gcode_with_thumbnail(path):
@@ -182,6 +185,39 @@ class UITest(unittest.TestCase):
                          'Elapsed 1h 05m  -  Layer 42 / 120')
         self.assertEqual(self.text(ui.T_REMAIN), '59m')
         self.shot('04_printing')
+    def test_print_speed(self):
+        ps = self.printer.objects['print_stats'].status
+        ps.update(state='printing', filename='benchy_0.2mm_PLA.gcode',
+                  print_duration=1500.)
+        self.printer.objects['virtual_sdcard'].status['progress'] = 0.21
+        self.run_for(10.)
+        self.assertEqual(self.sim.page, ui.P_PRINTING)
+        self.tap_key(ui.K_SPEED)
+        self.assertEqual(self.sim.page, ui.P_SPEED)
+        self.assertEqual(self.num(ui.N_SPEED), 100)
+        self.tap_key(ui.K_SPD_P10)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S110')
+        self.tap_key(ui.K_SPD_P10)
+        self.tap_key(ui.K_SPD_P5)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S125')
+        self.assertEqual(self.num(ui.N_SPEED), 125)
+        self.shot('16_speed')
+        self.tap_key(ui.K_SPD_M10)
+        self.tap_key(ui.K_SPD_M5)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S110')
+        # Clamped at both ends
+        self.printer.objects['gcode_move'].status['speed_factor'] = 2.98
+        self.tap_key(ui.K_SPD_P10)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S300')
+        self.printer.objects['gcode_move'].status['speed_factor'] = 0.12
+        self.tap_key(ui.K_SPD_M10)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S10')
+        self.tap_key(ui.K_SPD_RESET)
+        self.assertEqual(self.gcode.scripts[-1], 'M220 S100')
+        self.assertEqual(self.num(ui.N_SPEED), 100)
+        self.tap_key(ui.K_BACK)
+        self.assertEqual(self.sim.page, ui.P_PRINTING)
+        self.shot('17_printing_speed_button')
     def test_pause_resume_cancel(self):
         ps = self.printer.objects['print_stats'].status
         ps.update(state='printing', filename='benchy_0.2mm_PLA.gcode',

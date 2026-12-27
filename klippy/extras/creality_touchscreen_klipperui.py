@@ -16,6 +16,7 @@ except ImportError:
 
 STATUS_INTERVAL = 0.5
 FILES_PER_PAGE = 5
+SPEED_MIN, SPEED_MAX = 10, 300   # print speed factor (M220), in percent
 GCODE_EXTENSIONS = ('.gcode', '.g', '.gco')
 THUMB_CHUNK = 240
 
@@ -624,6 +625,7 @@ class KlipperUI:
         self.set_num(ui.N_BED, bed.get('temperature', 0))
         self.set_num(ui.N_BED_T, bed.get('target', 0))
         self.set_num(ui.N_FAN, self._status('fan').get('speed', 0.) * 100)
+        self.set_num(ui.N_SPEED, self._speed_factor())
         if self.page in ui.FILAMENT_PAGES:
             self._filament_message(ext)
             page = self._filament_page()
@@ -640,6 +642,15 @@ class KlipperUI:
             self._state_changed(old, state, ps)
         if state in ('printing', 'paused'):
             self._print_progress(ps)
+    def _speed_factor(self):
+        factor = self._status('gcode_move').get('speed_factor', 1.)
+        return int(round(factor * 100))
+    def _change_speed(self, delta=None):
+        # delta None puts the speed back to 100 %
+        speed = 100 if delta is None else self._speed_factor() + delta
+        speed = max(SPEED_MIN, min(SPEED_MAX, speed))
+        self.run('M220 S%d' % speed)
+        self.set_num(ui.N_SPEED, speed)
     def _filament_message(self, ext):
         temp, target = ext.get('temperature', 0), ext.get('target', 0)
         min_temp = self._setting('extruder', 'min_extrude_temp', 170)
@@ -938,6 +949,15 @@ class KlipperUI:
             self.dialog('Cancel print?', 'The print will stop and',
                         'the heaters turn off.', 'No', 'Yes',
                         self.home_page, self._cancel)
+        # Print speed
+        elif key == K.K_SPEED:
+            self.set_num(K.N_SPEED, self._speed_factor())
+            self.show(K.P_SPEED)
+        elif key in (K.K_SPD_M10, K.K_SPD_M5, K.K_SPD_P5, K.K_SPD_P10):
+            self._change_speed({K.K_SPD_M10: -10, K.K_SPD_M5: -5,
+                                K.K_SPD_P5: 5, K.K_SPD_P10: 10}[key])
+        elif key == K.K_SPD_RESET:
+            self._change_speed()
         # Temperatures
         elif key in (K.K_NOZ_M10, K.K_NOZ_M1, K.K_NOZ_P1, K.K_NOZ_P10):
             delta = {K.K_NOZ_M10: -10, K.K_NOZ_M1: -1, K.K_NOZ_P1: 1,

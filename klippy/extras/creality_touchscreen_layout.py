@@ -37,15 +37,17 @@ THUMB_GFX_MAX_RECTS = 1600   # 5 words each, must fit below the next buffer
 # Version of the screen firmware layout, stored in the screen's start-up
 # variable file so the plugin can ask which pages the screen has.
 VP_SCREEN_VERSION = 0x5F00
-SCREEN_VERSION = 3           # 2: adds P_NOTICE (one-button message)
+SCREEN_VERSION = 4           # 2: adds P_NOTICE (one-button message)
                              # 3: filament page variants (hot / paused)
+                             # 4: print speed page and button
 THUMB_SIZE = 280
 
 # Page numbers
 P_BOOT, P_HOME, P_PRINTING, P_PAUSED, P_FILES, P_FILE, P_TEMPS, \
     P_FILAMENT, P_OPTIONS, P_PROBE, P_DIALOG, P_BUSY, P_ERROR, \
     P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_NOTICE, \
-    P_FILAMENT_HOT, P_FILAMENT_PAUSED, P_FILAMENT_PAUSED_HOT = range(22)
+    P_FILAMENT_HOT, P_FILAMENT_PAUSED, P_FILAMENT_PAUSED_HOT, \
+    P_SPEED = range(23)
 # P_FILAMENT: nozzle off, no paused print (screen version 3+). With
 # screen version 2 it is the old page with Heat + Resume print.
 # P_PROBE is the calibrate page with the centre (probe) point active
@@ -77,7 +79,8 @@ def text(i):
  K_OPT7, K_OPT8, K_Z_M1, K_Z_M01, K_Z_M0025, K_Z_P0025, K_Z_P01, K_Z_P1,
  K_ACCEPT, K_ABORT, K_DLG_LEFT, K_DLG_RIGHT, K_RESTART, K_HOME,
  K_FAN_TOGGLE, K_SCREW_FL, K_SCREW_FR, K_SCREW_BR, K_SCREW_BL,
- K_CAL_PROBE, K_NEXT_SCREW, K_CAL_DONE, K_NOZZLE_OFF) = range(1, 60)
+ K_CAL_PROBE, K_NEXT_SCREW, K_CAL_DONE, K_NOZZLE_OFF, K_SPEED,
+ K_SPD_M10, K_SPD_M5, K_SPD_P5, K_SPD_P10, K_SPD_RESET) = range(1, 66)
 
 
 class Panel:
@@ -220,17 +223,36 @@ def print_page(paused):
         ]
     else:
         els += [
-            Button(K_PAUSE, 16, 676, 140, 108, 'Pause', 'pause', RED,
-                   size=22),
-            Button(K_FILAMENT, 170, 676, 140, 108, 'Filament', 'spool',
-                   size=22),
-            Button(K_TEMPS, 324, 676, 140, 108, 'Nozzle', 'thermo',
-                   size=22),
+            Button(K_PAUSE, 16, 676, 103, 108, 'Pause', 'pause', RED,
+                   size=20),
+            Button(K_FILAMENT, 131, 676, 103, 108, 'Filament', 'spool',
+                   size=20),
+            Button(K_TEMPS, 246, 676, 103, 108, 'Nozzle', 'thermo',
+                   size=20),
+            Button(K_SPEED, 361, 676, 103, 108, 'Speed', 'gauge',
+                   size=20),
         ]
     return els
 
 PAGES[P_PRINTING] = print_page(False)
 PAGES[P_PAUSED] = print_page(True)
+
+# Print speed (M220), reached from the printing page (screen version 4+)
+PAGES[P_SPEED] = header('Print speed') + [
+    Panel(16, 96, 448, 200, PANEL),
+    Icon('gauge', 40, 150, 84, ORANGE),
+    Label(W // 2, 130, 'Speed factor', 22, DIM, 'mm'),
+    Num(num(N_SPEED), 150, 160, 88, TEXT, 3, sample=100),
+    Label(318, 212, '%', 40, DIM, 'lm'),
+    Button(K_SPD_M10, 16, 316, 216, 110, '\u221210', size=34),
+    Button(K_SPD_P10, 248, 316, 216, 110, '+10', size=34),
+    Button(K_SPD_M5, 16, 442, 216, 110, '\u22125', size=34),
+    Button(K_SPD_P5, 248, 442, 216, 110, '+5', size=34),
+    Button(K_SPD_RESET, 16, 568, 448, 96, 'Back to 100 %', 'restart',
+           size=26, layout='row'),
+    Button(K_BACK, 16, 680, 448, 104, 'Done', 'check', GREEN, size=28,
+           layout='row'),
+]
 
 PAGES[P_FILES] = header('Files') + [
     Text(text(T_FILE_PAGE), 300, 22, 164, 30, 22, DIM, '1 / 3', 10,
@@ -473,7 +495,8 @@ PAGE_NAMES = {P_BOOT: 'boot', P_HOME: 'home', P_PRINTING: 'printing',
               P_CAL_BR: 'level_br', P_CAL_BL: 'level_bl',
               P_NOTICE: 'notice', P_FILAMENT_HOT: 'filament_hot',
               P_FILAMENT_PAUSED: 'filament_paused',
-              P_FILAMENT_PAUSED_HOT: 'filament_paused_hot'}
+              P_FILAMENT_PAUSED_HOT: 'filament_paused_hot',
+              P_SPEED: 'speed'}
 
 def CAL_PAGES():
     return (P_CAL, P_CAL_FL, P_CAL_FR, P_CAL_BR, P_CAL_BL, P_PROBE)
