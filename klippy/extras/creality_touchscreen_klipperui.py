@@ -5,7 +5,7 @@
 # codes come from creality_touchscreen_layout.py.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import base64, collections, io, logging, os, re, threading
+import base64, collections, io, json, logging, os, re, threading
 
 try:
     from . import creality_touchscreen_layout as ui
@@ -17,6 +17,12 @@ except ImportError:
 STATUS_INTERVAL = 0.5
 FILES_PER_PAGE = 5
 SPEED_MIN, SPEED_MAX = 10, 300   # print speed factor (M220), in percent
+# Touch beep: screen register 0x1C mirrors "RC" of the screen's config
+# file, where 0x20 switches the key sound off; writing 0x5A to register
+# 0x1D applies it. Not kept by the screen over a power cycle.
+REG_RC, REG_RC_APPLY = 0x1C, 0x1D
+RC_KEY_SOUND_OFF = 0x20
+STATE_FILE = 'touchscreen_state.json'
 GCODE_EXTENSIONS = ('.gcode', '.g', '.gco')
 THUMB_CHUNK = 240
 
@@ -390,6 +396,16 @@ class KlipperUI:
         self.gcode.register_command(
             'TOUCHSCREEN_THUMBNAIL_INFO', self.cmd_TOUCHSCREEN_THUMBNAIL_INFO,
             desc="Report the thumbnail found in a G-code file")
+        self.gcode.register_command(
+            'TOUCHSCREEN_VP', self.cmd_TOUCHSCREEN_VP,
+            desc="Read or write a screen variable (for diagnosis)")
+        self.vp_probe = None
+        # Touch beep, switched with an option button whose gcode is
+        # __sound__. Kept in a small file next to printer.cfg.
+        self.state_path = os.path.join(os.path.dirname(
+            self.printer.get_start_args().get('config_file', '') or '.'),
+            STATE_FILE)
+        self.sound_on = self._load_state().get('sound', True)
         self.thumb_reason = ''
         self.screen_version = 0
     # ---------------------------------------------------------- helpers
@@ -551,12 +567,46 @@ class KlipperUI:
         self.set_text(ui.T_STATUS, self.machine_name)
         for i, (label, gcode, confirm, save) in enumerate(self.options):
             self.set_text(ui.T_OPT1 + i, label if gcode else '')
+        self._sound_labels()
+        if not self.sound_on:
+            self._apply_sound()
         for i in range(4):
             self.set_text(ui.T_SCREW_FL + i, '')
         self.link.write_words(ui.VP_THUMB, [0, 0])
         self.request_screen_version()
         self.show(ui.P_HOME)
         self.reactor.update_timer(self.status_timer, self.reactor.NOW)
+    # ------------------------------------------------------ touch sound
+    def _load_state(self):
+        try:
+            with open(self.state_path) as f:
+                state = json.load(f)
+            return state if isinstance(state, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    def _save_state(self):
+        try:
+            with open(self.state_path, 'w') as f:
+                json.dump({'sound': self.sound_on}, f)
+        except OSError:
+            logging.exception("touchscreen: could not save %s",
+                              self.state_path)
+    def _sound_labels(self):
+        for i, (label, gcode, confirm, save) in enumerate(self.options):
+            if gcode == '__sound__':
+                self.set_text(ui.T_OPT1 + i, 'Sound: %s' % (
+                    'on' if self.sound_on else 'off'))
+    def _apply_sound(self):
+        value = 0 if self.sound_on else RC_KEY_SOUND_OFF
+        logging.info("touchscreen: touch sound %s",
+                     'on' if self.sound_on else 'off')
+        for reg, val in ((REG_RC, value), (REG_RC_APPLY, 0x5A)):
+            self.link.send_frame(bytes([0x5A, 0xA5, 0x03, 0x80, reg, val]))
+    def _toggle_sound(self):
+        self.sound_on = not self.sound_on
+        self._save_state()
+        self._sound_labels()
+        self._apply_sound()
     def request_screen_version(self):
         # Ask the screen for the layout version stored in its firmware
         vp = ui.VP_SCREEN_VERSION
@@ -870,6 +920,10 @@ class KlipperUI:
             logging.info("touchscreen: screen firmware layout version %d",
                          self.screen_version)
             return
+        if addr == self.vp_probe:
+            self.gcode.respond_info("Touchscreen VP 0x%04X = %s" % (
+                addr, ' '.join('%04X' % w for w in words)))
+            return
         if addr != ui.VP_KEY:
             return
         if not self.ready:
@@ -1159,6 +1213,9 @@ class KlipperUI:
         if gcode == '__level__':
             self._enter_level()
             return
+        if gcode == '__sound__':
+            self._toggle_sound()
+            return
         if gcode == '__nozzle_change__':
             self.dialog('Nozzle change', 'Heats to %d C and raises' %
                         self.nozzle_change_temp, 'the head for a swap.',
@@ -1301,6 +1358,35 @@ class KlipperUI:
         if page not in (ui.P_BOOT, ui.P_HOME):
             self.home_page()
         gcmd.respond_info("Touchscreen refreshed")
+    def cmd_TOUCHSCREEN_VP(self, gcmd):
+        # TOUCHSCREEN_VP ADDR=0x80 [COUNT=2]        read
+        # TOUCHSCREEN_VP ADDR=0x80 WORDS=5A00,0036  write
+        raw = gcmd.get('RAW', None)
+        if raw is not None:
+            # TOUCHSCREEN_VP RAW=5AA503801C20   send a frame as it is
+            try:
+                frame = bytes.fromhex(raw)
+            except ValueError:
+                raise gcmd.error("RAW must be hex")
+            self.link.send_frame(frame)
+            gcmd.respond_info("Touchscreen frame sent")
+            return
+        try:
+            addr = int(gcmd.get('ADDR'), 0)
+            words = [int(w, 16) for w in gcmd.get('WORDS', '').split(',')
+                     if w.strip()]
+        except ValueError:
+            raise gcmd.error("ADDR and WORDS must be numbers (WORDS in hex)")
+        if not 0 <= addr <= 0xFFFF or addr == ui.VP_KEY:
+            raise gcmd.error("ADDR out of range")
+        if words:
+            self.link.write_words(addr, words)
+            gcmd.respond_info("Touchscreen VP 0x%04X written" % addr)
+            return
+        count = gcmd.get_int('COUNT', 2, minval=1, maxval=16)
+        self.vp_probe = addr
+        self.link.send_frame(bytes([0x5A, 0xA5, 0x04, 0x83, addr >> 8,
+                                    addr & 0xFF, count]))
     def cmd_TOUCHSCREEN_DEBUG(self, gcmd):
         self.link.debug = gcmd.get_int('ENABLE', 1) != 0
         gcmd.respond_info("Touchscreen traffic logging %s" % (

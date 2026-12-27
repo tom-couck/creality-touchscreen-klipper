@@ -185,6 +185,35 @@ class UITest(unittest.TestCase):
                          'Elapsed 1h 05m  -  Layer 42 / 120')
         self.assertEqual(self.text(ui.T_REMAIN), '59m')
         self.shot('04_printing')
+    def test_touch_sound_option(self):
+        ts = self.ts
+        ts.options[4] = ('Sound', '__sound__', False, False)
+        ts._ready()
+        self.run_for(1.)
+        sent = []
+        real = ts.link.send_frame
+        def spy(frame):
+            sent.append(bytes(frame).hex())
+            real(frame)
+        ts.link.send_frame = spy
+        self.tap_key(ui.K_OPTIONS)
+        self.assertEqual(self.text(ui.T_OPT5), 'Sound: on')
+        self.tap_key(ui.K_OPT5)
+        self.assertFalse(ts.sound_on)
+        self.assertEqual(self.text(ui.T_OPT5), 'Sound: off')
+        self.assertIn('5aa503801c20', sent)
+        self.assertIn('5aa503801d5a', sent)
+        with open(ts.state_path) as f:
+            self.assertIn('false', f.read())
+        # The screen forgets it when powered off: sent again at start-up
+        del sent[:]
+        ts._ready()
+        self.run_for(1.)
+        self.assertIn('5aa503801c20', sent)
+        self.tap_key(ui.K_OPTIONS)
+        self.tap_key(ui.K_OPT5)
+        self.assertTrue(ts.sound_on)
+        self.assertIn('5aa503801c00', sent)
     def test_print_speed(self):
         ps = self.printer.objects['print_stats'].status
         ps.update(state='printing', filename='benchy_0.2mm_PLA.gcode',
