@@ -183,10 +183,15 @@ class ScreenLink:
         self.send_cmd = self.mcu.lookup_command(
             "screen_uart_send oid=%c data=%*s", cq=cq)
         # Klipper before v0.13.0-2xx called this register_response
-        register = getattr(self.mcu, 'register_serial_response', None) \
-            or self.mcu.register_response
-        register(self._handle_rx, "screen_uart_rx oid=%c flags=%c data=%*s",
-                 self.oid)
+        register = getattr(self.mcu, 'register_serial_response', None)
+        if register is not None:
+            register(self._handle_rx,
+                     "screen_uart_rx oid=%c flags=%c data=%*s", self.oid)
+        else:
+            # Older Klipper (seen on v0.13.0-190) keys response handlers
+            # on the bare message name, not on the full format string.
+            self.mcu.register_response(self._handle_rx, "screen_uart_rx",
+                                       self.oid)
     # Receive (called from the serial thread)
     def _handle_rx(self, params):
         data = bytes(params['data'])

@@ -13,6 +13,7 @@
 #include "board/armcm_boot.h" // armcm_enable_irq
 #include "board/io.h" // readb
 #include "board/irq.h" // irq_disable
+#include "board/misc.h" // timer_read_time
 #include "command.h" // DECL_COMMAND
 #include "internal.h" // enable_pclock
 #include "sched.h" // DECL_TASK
@@ -37,6 +38,8 @@ DECL_CONSTANT("SCREEN_UART_BUFFER", 256);
 static uint8_t rx_buf[256], tx_buf[256];
 static volatile uint8_t rx_head, rx_tail, tx_head, tx_tail;
 static volatile uint8_t rx_overflow, tx_overflow;
+// Time the last byte arrived, used to forward whole frames at once
+static volatile uint32_t rx_last_time;
 
 static struct task_wake screen_uart_wake;
 
@@ -59,6 +62,7 @@ screen_uart_irq(void)
         } else {
             rx_overflow = 1;
         }
+        rx_last_time = timer_read_time();
         sched_wake_task(&screen_uart_wake);
     }
     if (sr & USART_SR_TXE && SU_USART->CR1 & USART_CR1_TXEIE) {
@@ -129,6 +133,17 @@ screen_uart_task(void)
 {
     if (!sched_check_wake(&screen_uart_wake) || !su_dev)
         return;
+    // Wait until the screen has been quiet for 1.5ms (or 40 bytes are
+    // waiting) and forward the frame as one message. One message per byte
+    // fills the host transmit buffer, and console_sendf() then drops the
+    // rest without any error - key presses arrived truncated.
+    uint8_t pending = rx_head - rx_tail;
+    if (pending && pending < 40
+        && timer_is_before(timer_read_time()
+                           , rx_last_time + timer_from_us(1500))) {
+        sched_wake_task(&screen_uart_wake);
+        return;
+    }
     uint8_t buf[48], count = 0;
     uint8_t tail = rx_tail, head = rx_head;
     while (tail != head && count < sizeof(buf)) {
